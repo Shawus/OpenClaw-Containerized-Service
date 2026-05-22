@@ -1,0 +1,17 @@
+# Runtime outputs — don't bake into image
+skills/reports/
+
+# Environment secrets
+.env
+
+# Local dev artifacts
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Docker build context exclusions
+Dockerfile*
+docker-compose*.yml
+Dockerfile.litellm
+README.md

@@ -1,0 +1,29 @@
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# litellm_config.yaml — LiteLLM Proxy Configuration
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+#
+# LiteLLM acts as an OpenAI-compatible proxy that translates API calls
+# to your chosen LLM backend. OpenClaw talks to LiteLLM as if it were OpenAI.
+#
+# Flow: OpenClaw → LiteLLM (port 4000) → Your LLM Backend
+#
+# SETUP:
+#   1. Set your LLM provider credentials in .env
+#   2. Update model_list below to match your provider/deployment
+#
+# LiteLLM supports 100+ providers. See: https://docs.litellm.ai/docs/providers
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model_list:
+  # GPT-5.4 via Azure OpenAI
+  - model_name: gpt-5.4
+    litellm_params:
+      model: azure/gpt-5.4
+      api_base: os.environ/AZURE_OPENAI_ENDPOINT
+      api_key: os.environ/AZURE_OPENAI_API_KEY
+      api_version: "2024-02-15-preview"
+
+litellm_settings:
+  # CRITICAL: Azure OpenAI rejects parameters like 'store' that OpenClaw sends.
+  # This tells LiteLLM to silently drop unsupported parameters.
+  drop_params: true

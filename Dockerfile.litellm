@@ -1,0 +1,23 @@
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Dockerfile.litellm — Build LiteLLM from pip instead of pre-built image
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Why: The official ghcr.io/berriai/litellm image might encounter compiled environment issues
+# Ex. C extensions that use CPU instructions (AVX/SSE4) not supported by Colima's x86_64 emulation on Apple Silicon.
+# We choose to build from pip to compile extensions for the actual (emulated) CPU.
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FROM python:3.12-slim-bookworm
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir 'litellm[proxy]'
+
+WORKDIR /app
+
+EXPOSE 4000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:4000/health || exit 1
+
+ENTRYPOINT ["litellm"]

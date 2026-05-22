@@ -1,0 +1,25 @@
+# OpenClaw state (NEVER commit these)
+.openclaw/
+auth-profiles.json
+pairing.json
+sessions.db*
+.env
+browser/
+data/
+workspace/
+
+# Keep .env.example as template
+!.env.example
+
+# Node
+node_modules/
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+
+# Folders
+reports/ 

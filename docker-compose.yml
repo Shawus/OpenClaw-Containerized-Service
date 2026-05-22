@@ -1,0 +1,138 @@
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# docker-compose.yml — Cloud Solution Proposal Agent (OpenClaw)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+#
+# USAGE (local development):
+#   1. docker compose build 
+#   2. docker compose up -d 
+#   3. Open the URL in browser
+#
+# IMPORTANT CONSTRAINTS:
+#   - OpenClaw Gateway is a SINGLETON. Do NOT scale beyond 1 instance.
+#     Two replicas competing on the same state will corrupt sessions.
+#   - openclaw-cli shares the gateway's network namespace.
+#     It is a POST-START tool. Only run it after the gateway is up.
+#   - First boot takes 3-7 minutes (WASM sandbox compilation).
+#     Port 18789 only opens after compilation finishes.
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+services:
+  # ── LiteLLM Proxy (Azure OpenAI bridge) ────────────────────────────────────
+  # Translates OpenAI-compatible API calls to Azure OpenAI format.
+  # Flow: OpenClaw → LiteLLM (port 4000) → Azure OpenAI
+  litellm:
+    build:
+      context: .
+      dockerfile: Dockerfile.litellm
+    container_name: litellm-proxy
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./litellm_config.yaml:/app/litellm_config.yaml:ro
+    env_file:
+      - .env
+    environment:
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT}
+      - AZURE_DEPLOYMENT_GPT5_4=${AZURE_DEPLOYMENT_GPT5_4}
+    command: ["--config", "/app/litellm_config.yaml", "--port", "4000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4000/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 150s
+      retries: 5
+    mem_limit: 512m
+
+  # ── OpenClaw Gateway (the core agent runtime) ──────────────────────────────
+  openclaw-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Pin version for production. Use "latest" only in dev.
+        OPENCLAW_VERSION: "2026.5.7"
+    container_name: openclaw-gateway
+    restart: unless-stopped
+    depends_on:
+      litellm:
+        condition: service_healthy
+    ports:
+      # Bind to localhost only in dev; reverse proxy for production
+      - "127.0.0.1:18789:18789"
+    volumes:
+      # Persist OpenClaw state (config, sessions, pairings, skills overrides)
+      # This directory MUST survive container replacement.
+      - openclaw-config:/home/node/.openclaw
+      # Workspace for agent file operations
+      - openclaw-workspace:/home/node/.openclaw/workspace
+      # Mount your local skills for hot-reload during development
+      # Comment out in production (skills are baked into the image)
+      # - ./skills:/home/node/.openclaw/skills:ro
+    env_file:
+      - .env
+    environment:
+      # These come from the .env file (docker compose reads it automatically)
+      - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
+      # ── OpenClaw-specific settings ──
+      - OPENCLAW_DISABLE_BONJOUR=1          # Bonjour doesn't work in Docker bridge networking
+      - OPENCLAW_STATE_DIR=/home/node/.openclaw
+      - NODE_ENV=production
+      # ── API keys for skill scripts (must be explicit for OpenClaw env passthrough) ──
+      - SALES_COMPASS_ROUTER_API_KEY=${SALES_COMPASS_ROUTER_API_KEY}
+      - SALES_COMPASS_ROUTER_AZURE_ENDPOINT=${SALES_COMPASS_ROUTER_AZURE_ENDPOINT}
+      - SALES_COMPASS_ROUTER_API_VERSION=${SALES_COMPASS_ROUTER_API_VERSION}
+      - AZURE_DEPLOYMENT=${AZURE_DEPLOYMENT}
+      # ── Observability (optional) ──
+      # - OPENCLAW_EXTENSIONS=diagnostics-otel
+      # - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      # - OTEL_SERVICE_NAME=openclaw-gateway
+    # Memory limit — Gateway compiles WASM sandbox on first boot, peaks ~1.3GB
+    mem_limit: 2g
+    # Security hardening
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+      - NET_ADMIN
+    # Health check — /healthz is built into the OpenClaw image
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18789/healthz"]
+      interval: 30s
+      timeout: 10s
+      start_period: 300s    # First boot WASM compilation takes 3-7 minutes
+      retries: 3
+
+  # ── OpenClaw CLI (post-start management tool) ──────────────────────────────
+  # IMPORTANT: This container shares the gateway's network namespace.
+  # Only run AFTER the gateway is fully started.
+  #
+  # Usage examples:
+  #   docker compose run --rm openclaw-cli dashboard --no-open
+  #   docker compose run --rm openclaw-cli skills list --eligible
+  #   docker compose run --rm openclaw-cli config validate
+  #   docker compose run --rm openclaw-cli doctor
+  #   docker compose run --rm openclaw-cli status
+  openclaw-cli:
+    image: ghcr.io/openclaw/openclaw:2026.5.7
+    container_name: openclaw-cli
+    network_mode: "service:openclaw-gateway"
+    profiles: ["cli"]     # Only starts when explicitly invoked
+    volumes:
+      - openclaw-config:/home/node/.openclaw
+      - openclaw-workspace:/home/node/.openclaw/workspace
+    environment:
+      - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN}
+    entrypoint: ["node", "dist/index.js"]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+      - NET_ADMIN
+
+# ── Named Volumes ─────────────────────────────────────────────────────────────
+volumes:
+  openclaw-config:
+    name: openclaw_config
+  openclaw-workspace:
+    name: openclaw_workspace
